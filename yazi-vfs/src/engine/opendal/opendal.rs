@@ -7,7 +7,7 @@ use yazi_config::{VFS, vfs::ServiceOpendal};
 use yazi_fs::{engine::{Attrs, Capabilities, Engine, Transit}, remover::Removal};
 use yazi_shared::{auth::AuthKind, path::{DynPath, PathBufDyn}, strand::AsStrand, url::{AsUrl, Url, UrlBuf, UrlCow, UrlLike}};
 
-use super::Stat;
+use super::{Stat, error, read_only};
 
 static OPERATORS: LazyLock<Mutex<HashMap<Arc<ServiceOpendal>, ::opendal::Operator>>> =
 	LazyLock::new(Default::default);
@@ -158,16 +158,4 @@ impl Opendal<'_> {
 		operators.insert(config.clone(), op.clone());
 		Ok(op)
 	}
-}
-
-/// Converts an OpenDAL error, keeping its kind and the provider's message but
-/// dropping the request context (URI, response headers) that `Display` includes.
-pub(super) fn error(e: ::opendal::Error) -> io::Error {
-	let message = format!("{}: {}", e.kind(), e.message());
-
-	io::Error::new(io::Error::from(e).kind(), message)
-}
-
-pub(crate) fn read_only() -> io::Error {
-	io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "OpenDAL VFS is read-only")
 }
