@@ -4,20 +4,44 @@ use futures::TryStreamExt;
 use yazi_fs::{engine::{DirReader, FileHolder}, file::File};
 use yazi_shared::{path::PathBufDyn, strand::StrandCow, url::{UrlBuf, UrlLike}};
 
-use super::Stat;
+use super::{Stat, error};
 use crate::VfsFile;
 
 pub struct ReadDir {
-	pub(super) dir:    Arc<UrlBuf>,
-	pub(super) lister: ::opendal::Lister,
-	pub(super) prefix: String,
+	dir:    Arc<UrlBuf>,
+	lister: ::opendal::Lister,
+	prefix: String,
+	head:   Option<DirEntry>,
 }
 
 impl DirReader for ReadDir {
 	type Entry = DirEntry;
 
 	async fn next(&mut self) -> io::Result<Option<Self::Entry>> {
-		while let Some(entry) = self.lister.try_next().await? {
+		if let Some(entry) = self.head.take() {
+			return Ok(Some(entry));
+		}
+
+		self.pull().await
+	}
+}
+
+impl ReadDir {
+	/// Fetches the first entry eagerly: OpenDAL listers are lazy, so a missing
+	/// bucket or rejected credentials only surface on the first request, and
+	/// errors from `next()` are not reported by the caller.
+	pub(super) async fn new(
+		dir: UrlBuf,
+		lister: ::opendal::Lister,
+		prefix: String,
+	) -> io::Result<Self> {
+		let mut me = Self { dir: Arc::new(dir), lister, prefix, head: None };
+		me.head = me.pull().await?;
+		Ok(me)
+	}
+
+	async fn pull(&mut self) -> io::Result<Option<DirEntry>> {
+		while let Some(entry) = self.lister.try_next().await.map_err(error)? {
 			// The lister yields the listed directory itself as well
 			if entry.path() == self.prefix {
 				continue;

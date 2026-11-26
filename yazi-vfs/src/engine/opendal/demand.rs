@@ -3,7 +3,7 @@ use std::io;
 use yazi_fs::engine::{Attrs, Engine, FileBuilder};
 use yazi_shared::url::AsUrl;
 
-use super::{Opendal, read_only};
+use super::{Opendal, error, read_only};
 
 #[derive(Clone, Copy, Default)]
 pub struct Demand(yazi_fs::engine::Demand);
@@ -46,7 +46,7 @@ impl FileBuilder for Demand {
 			return Err(io::ErrorKind::IsADirectory.into());
 		}
 
-		let reader = engine.op.reader(engine.key()?).await?;
+		let reader = engine.op.reader(engine.key()?).await.map_err(error)?;
 		super::RwFile::new(reader, stat, url.as_url()).await
 	}
 

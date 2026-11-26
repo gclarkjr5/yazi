@@ -80,9 +80,9 @@ impl<'a> Engine for Opendal<'a> {
 		let key = self.key()?;
 		let meta = match self.op.stat(key).await {
 			Err(e) if e.kind() == ::opendal::ErrorKind::NotFound => {
-				self.op.stat(&format!("{key}/")).await?
+				self.op.stat(&format!("{key}/")).await.map_err(error)?
 			}
-			result => result?,
+			result => result.map_err(error)?,
 		};
 
 		Ok(Stat::from((name, &meta)).0)
@@ -102,11 +102,7 @@ impl<'a> Engine for Opendal<'a> {
 		let key = self.key()?;
 		let prefix = if key.is_empty() { "/".to_owned() } else { format!("{key}/") };
 
-		Ok(Self::ReadDir {
-			dir:    Arc::new(self.to_url()),
-			lister: self.op.lister(&prefix).await?,
-			prefix,
-		})
+		Self::ReadDir::new(self.to_url(), self.op.lister(&prefix).await.map_err(error)?, prefix).await
 	}
 
 	async fn read_link(&self) -> io::Result<PathBufDyn> { Err(io::ErrorKind::Unsupported.into()) }
@@ -158,10 +154,18 @@ impl Opendal<'_> {
 			return Ok(op.clone());
 		}
 
-		let op = ::opendal::Operator::via_iter(&config.service, config.options.clone())?;
+		let op = ::opendal::Operator::via_iter(&config.service, config.options.clone()).map_err(error)?;
 		operators.insert(config.clone(), op.clone());
 		Ok(op)
 	}
+}
+
+/// Converts an OpenDAL error, keeping its kind and the provider's message but
+/// dropping the request context (URI, response headers) that `Display` includes.
+pub(super) fn error(e: ::opendal::Error) -> io::Error {
+	let message = format!("{}: {}", e.kind(), e.message());
+
+	io::Error::new(io::Error::from(e).kind(), message)
 }
 
 pub(crate) fn read_only() -> io::Error {

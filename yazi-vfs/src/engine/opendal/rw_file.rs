@@ -6,7 +6,7 @@ use tokio_util::compat::{Compat, FuturesAsyncReadCompatExt};
 use yazi_fs::file::File;
 use yazi_shared::url::{AsUrl, Url, UrlBuf, UrlLike};
 
-use super::read_only;
+use super::{error, read_only};
 
 #[pin_project]
 pub struct RwFile {
@@ -38,7 +38,8 @@ impl RwFile {
 		url: UrlBuf,
 		offset: u64,
 	) -> io::Result<Self> {
-		let inner = reader.clone().into_futures_async_read(offset.min(stat.len)..stat.len).await?;
+		let range = offset.min(stat.len)..stat.len;
+		let inner = reader.clone().into_futures_async_read(range).await.map_err(error)?;
 
 		Ok(Self { inner: inner.compat(), reader, stat, url })
 	}
