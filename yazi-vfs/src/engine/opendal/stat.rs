@@ -31,7 +31,11 @@ impl From<(&str, &::opendal::Metadata)> for Stat {
 	fn from((name, meta): (&str, &::opendal::Metadata)) -> Self {
 		let mtime = meta.last_modified().map(SystemTime::from).map(Time::from);
 
-		if meta.is_dir() {
+		// Azure accounts with a hierarchical namespace (ADLS Gen2) store each
+		// directory as a zero-byte blob, without a trailing slash, marked by metadata
+		let folder = meta.user_metadata().and_then(|m| m.get("hdi_isfolder")) == Some("true");
+
+		if meta.is_dir() || folder {
 			Self::new(name, StatMode::T_DIR, 0, mtime)
 		} else {
 			Self::new(name, StatMode::T_FILE, meta.content_length(), mtime)

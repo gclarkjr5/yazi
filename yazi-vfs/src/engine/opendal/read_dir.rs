@@ -1,6 +1,7 @@
 use std::{io, sync::Arc};
 
 use futures::TryStreamExt;
+use hashbrown::HashSet;
 use yazi_fs::{engine::{DirReader, FileHolder}, file::File};
 use yazi_shared::{path::PathBufDyn, strand::StrandCow, url::{UrlBuf, UrlLike}};
 
@@ -12,6 +13,12 @@ pub struct ReadDir {
 	lister: ::opendal::Lister,
 	prefix: String,
 	head:   Option<DirEntry>,
+
+	// Zero-byte files are held back until the listing ends, and dropped if a
+	// directory of the same name was listed: that's a directory marker blob
+	dirs:  HashSet<String>,
+	empty: Vec<DirEntry>,
+	done:  bool,
 }
 
 impl DirReader for ReadDir {
@@ -35,13 +42,26 @@ impl ReadDir {
 		lister: ::opendal::Lister,
 		prefix: String,
 	) -> io::Result<Self> {
-		let mut me = Self { dir: Arc::new(dir), lister, prefix, head: None };
+		let mut me = Self {
+			dir: Arc::new(dir),
+			lister,
+			prefix,
+			head: None,
+			dirs: Default::default(),
+			empty: Default::default(),
+			done: false,
+		};
 		me.head = me.pull().await?;
 		Ok(me)
 	}
 
 	async fn pull(&mut self) -> io::Result<Option<DirEntry>> {
-		while let Some(entry) = self.lister.try_next().await.map_err(error)? {
+		while !self.done {
+			let Some(entry) = self.lister.try_next().await.map_err(error)? else {
+				self.done = true;
+				break;
+			};
+
 			// The lister yields the listed directory itself as well
 			if entry.path() == self.prefix {
 				continue;
@@ -49,9 +69,22 @@ impl ReadDir {
 
 			let name = entry.name().trim_end_matches('/');
 			let stat = Stat::from((name, entry.metadata())).0;
-			return Ok(Some(DirEntry { dir: self.dir.clone(), name: name.to_owned(), stat }));
+			let entry = DirEntry { dir: self.dir.clone(), name: name.to_owned(), stat };
+
+			if stat.is_dir() {
+				self.dirs.insert(entry.name.clone());
+			} else if stat.len == 0 {
+				self.empty.push(entry);
+				continue;
+			}
+			return Ok(Some(entry));
 		}
 
+		while let Some(entry) = self.empty.pop() {
+			if !self.dirs.contains(&entry.name) {
+				return Ok(Some(entry));
+			}
+		}
 		Ok(None)
 	}
 }
